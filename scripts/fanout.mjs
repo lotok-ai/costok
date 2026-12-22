@@ -34,9 +34,21 @@ function requireEnv(env, key) {
   return val.trim();
 }
 
+function optionalEnv(env, key) {
+  const val = env[key];
+  return typeof val === "string" && val.trim().length > 0 ? val.trim() : "";
+}
+
+async function formatHttpError(label, res) {
+  const body = await res.text().catch(() => "");
+  const snippet = body.trim().slice(0, 400);
+  return snippet ? `${label} failed: HTTP ${res.status} (${snippet})` : `${label} failed: HTTP ${res.status}`;
+}
+
 export async function runFanout(options = {}) {
   const repoDir = resolve(options.repoDir ?? new URL("..", import.meta.url).pathname);
   const execute = options.execute === true;
+  const allowUnconfiguredLdo = options.allowUnconfiguredLdo === true;
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const publicOrigin = (options.publicOrigin ?? env.COSTOK_PUBLIC_ORIGIN ?? DEFAULT_PUBLIC_ORIGIN).replace(/\/$/, "");
@@ -147,25 +159,42 @@ export async function runFanout(options = {}) {
 
   if (execute) {
     // Target 1: LDO authoritative `price_versions` (ACTIVE / GRACE)
-    const ldoUrl = requireEnv(env, "LOTOK_LDO_PUBLISH_URL");
-    const ldoToken = requireEnv(env, "LOTOK_LDO_PUBLISH_TOKEN");
-    const ldoHeaders = {
-      "content-type": "application/json; charset=utf-8",
-      authorization: `Bearer ${ldoToken}`,
-    };
-    if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
-      ldoHeaders["CF-Access-Client-Id"] = env.CF_ACCESS_CLIENT_ID;
-      ldoHeaders["CF-Access-Client-Secret"] = env.CF_ACCESS_CLIENT_SECRET;
+    const ldoUrl = optionalEnv(env, "LOTOK_LDO_PUBLISH_URL");
+    const ldoToken = optionalEnv(env, "LOTOK_LDO_PUBLISH_TOKEN");
+    if (ldoUrl && !ldoToken) {
+      throw new Error("Missing required environment variable for --execute fanout: LOTOK_LDO_PUBLISH_TOKEN");
     }
-    const ldoRes = await fetchImpl(ldoUrl, {
-      method: "POST",
-      headers: ldoHeaders,
-      body: JSON.stringify(ldoPublishPayload),
-    });
-    if (!ldoRes.ok) {
-      throw new Error(`Target 1 (LDO price_versions) failed: HTTP ${ldoRes.status}`);
+    if (!ldoUrl && ldoToken) {
+      throw new Error("Missing required environment variable for --execute fanout: LOTOK_LDO_PUBLISH_URL");
     }
-    targetResults.target_1_ldo_price_versions.status = "ok";
+    if (ldoUrl && ldoToken) {
+      const ldoHeaders = {
+        "content-type": "application/json; charset=utf-8",
+        authorization: `Bearer ${ldoToken}`,
+      };
+      if (env.CF_ACCESS_CLIENT_ID && env.CF_ACCESS_CLIENT_SECRET) {
+        ldoHeaders["CF-Access-Client-Id"] = env.CF_ACCESS_CLIENT_ID;
+        ldoHeaders["CF-Access-Client-Secret"] = env.CF_ACCESS_CLIENT_SECRET;
+      }
+      const ldoRes = await fetchImpl(ldoUrl, {
+        method: "POST",
+        headers: ldoHeaders,
+        body: JSON.stringify(ldoPublishPayload),
+      });
+      if (!ldoRes.ok) {
+        throw new Error(await formatHttpError("Target 1 (LDO price_versions)", ldoRes));
+      }
+      targetResults.target_1_ldo_price_versions.status = "ok";
+    } else if (allowUnconfiguredLdo) {
+      targetResults.target_1_ldo_price_versions.status = "skipped_unconfigured";
+      targetResults.target_1_ldo_price_versions.reason =
+        "LOTOK_LDO_PUBLISH_URL and LOTOK_LDO_PUBLISH_TOKEN are not configured";
+      process.stderr.write(
+        "WARN: Target 1 (LDO price_versions) skipped because LOTOK_LDO_PUBLISH_URL and LOTOK_LDO_PUBLISH_TOKEN are not configured (--allow-unconfigured-ldo).\n",
+      );
+    } else {
+      requireEnv(env, "LOTOK_LDO_PUBLISH_URL");
+    }
 
     // Target 2: KV_GATEWAY — write immutable bundle FIRST, then pointer.
     const accountId = requireEnv(env, "CF_ACCOUNT_ID");
@@ -182,7 +211,7 @@ export async function runFanout(options = {}) {
       body: canonicalBundleJson,
     });
     if (!kvBundleRes.ok) {
-      throw new Error(`Target 2 (KV_GATEWAY price-bundle:${sha256}) failed: HTTP ${kvBundleRes.status}`);
+      throw new Error(await formatHttpError(`Target 2 (KV_GATEWAY price-bundle:${sha256})`, kvBundleRes));
     }
 
     const kvPtrRes = await fetchImpl(`${kvBase}/${encodeURIComponent("price-snapshot:current")}`, {
@@ -194,7 +223,7 @@ export async function runFanout(options = {}) {
       body: kvPointerPayload,
     });
     if (!kvPtrRes.ok) {
-      throw new Error(`Target 2 (KV_GATEWAY price-snapshot:current) failed: HTTP ${kvPtrRes.status}`);
+      throw new Error(await formatHttpError("Target 2 (KV_GATEWAY price-snapshot:current)", kvPtrRes));
     }
     targetResults.target_2_kv_gateway.status = "ok";
 
@@ -214,7 +243,7 @@ export async function runFanout(options = {}) {
       body: canonicalBundleJson,
     });
     if (!r2HashRes.ok) {
-      throw new Error(`Target 3 (R2 /v1/by-hash/${sha256}.json) failed: HTTP ${r2HashRes.status}`);
+      throw new Error(await formatHttpError(`Target 3 (R2 /v1/by-hash/${sha256}.json)`, r2HashRes));
     }
 
     // 3b. Mutable /v1/latest.json pointer (s-maxage=60 + ETag).
@@ -229,7 +258,7 @@ export async function runFanout(options = {}) {
       body: publicLatestPayload,
     });
     if (!r2LatestRes.ok) {
-      throw new Error(`Target 3 (R2 /v1/latest.json) failed: HTTP ${r2LatestRes.status}`);
+      throw new Error(await formatHttpError("Target 3 (R2 /v1/latest.json)", r2LatestRes));
     }
 
     // 3c. Edge Cache purge for /v1/latest.json.
@@ -246,7 +275,7 @@ export async function runFanout(options = {}) {
       },
     );
     if (!purgeRes.ok) {
-      throw new Error(`Target 3 (Edge Cache purge /v1/latest.json) failed: HTTP ${purgeRes.status}`);
+      throw new Error(await formatHttpError("Target 3 (Edge Cache purge /v1/latest.json)", purgeRes));
     }
     targetResults.target_3_public_r2_edge_api.status = "ok";
   }
@@ -284,13 +313,15 @@ export async function runFanout(options = {}) {
 }
 
 function parseArgs(argv) {
-  const opts = { execute: false };
+  const opts = { execute: false, allowUnconfiguredLdo: false };
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--execute") {
       opts.execute = true;
     } else if (arg === "--dry-run") {
       opts.execute = false;
+    } else if (arg === "--allow-unconfigured-ldo") {
+      opts.allowUnconfiguredLdo = true;
     } else if (arg === "--dir" && argv[i + 1]) {
       opts.repoDir = argv[++i];
     } else if (arg === "--snapshot" && argv[i + 1]) {
@@ -314,6 +345,9 @@ if (isDirectEntry) {
           `  bundle_id:       ${res.manifest.bundle_id}\n` +
           `  sha256:          ${res.sha256}\n` +
           `  canonical_bytes: ${res.manifest.canonical_bytes}\n` +
+          `  target_1_ldo:    ${res.manifest.targets.target_1_ldo_price_versions.status}\n` +
+          `  target_2_kv:     ${res.manifest.targets.target_2_kv_gateway.status}\n` +
+          `  target_3_r2:     ${res.manifest.targets.target_3_public_r2_edge_api.status}\n` +
           `  manifest:        ${res.manifestPath}\n`,
       );
     },

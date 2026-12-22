@@ -60,7 +60,7 @@ jobs:
 
       - name: 4-Target Immutable SHA-256 Fanout (dry-run unless explicitly executed)
         env:
-          EXECUTE_FANOUT: ${{ inputs.execute_fanout == true }}
+          EXECUTE_FANOUT: ${{ inputs.execute_fanout == true || steps.changesets.outputs.published == 'true' }}
           LOTOK_LDO_PUBLISH_URL: ${{ secrets.LOTOK_LDO_PUBLISH_URL }}
           LOTOK_LDO_PUBLISH_TOKEN: ${{ secrets.LOTOK_LDO_PUBLISH_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -74,7 +74,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EXECUTE_FANOUT" = "true" ]; then
-            node scripts/fanout.mjs --execute --manifest-out dist/release-manifest.json
+            node scripts/fanout.mjs --execute --allow-unconfigured-ldo --manifest-out dist/release-manifest.json
           else
             node scripts/fanout.mjs --dry-run --manifest-out dist/release-manifest.json
           fi
+          cat dist/release-manifest.json

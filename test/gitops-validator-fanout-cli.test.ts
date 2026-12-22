@@ -388,6 +388,60 @@ describe("4-Target Immutable SHA-256 Fanout (scripts/fanout.mjs)", () => {
     expect(calls[4]!.headers["cache-control"]).toBe("public, s-maxage=60");
     expect(calls[5]!.url).toContain("/zones/zone_789/purge_cache");
   });
+
+  it("allows skipping unconfigured LDO Target 1 ONLY when allowUnconfiguredLdo is true while still failing closed on partial LDO or missing CF env", async () => {
+    const outDir = createTempDir("costok-fanout-skip-ldo-");
+    const manifestPath = join(outDir, "release-manifest.json");
+
+    // Partial LDO config MUST still fail closed even when allowUnconfiguredLdo=true
+    await expect(
+      runFanout({
+        repoDir: REPO_ROOT,
+        execute: true,
+        allowUnconfiguredLdo: true,
+        manifestOut: manifestPath,
+        env: {
+          LOTOK_LDO_PUBLISH_URL: "https://admin.lotok.ai/internal/price-versions",
+          CF_ACCOUNT_ID: "acc_test_123",
+          CF_KV_GATEWAY_NAMESPACE_ID: "kv_ns_456",
+          CF_KV_PUBLISH_TOKEN: "test-kv-token",
+          CF_PUBLIC_CATALOG_BUCKET: "lotok-public-prices",
+          CF_PUBLIC_CATALOG_ZONE_ID: "zone_789",
+          CF_R2_PUBLISH_TOKEN: "test-r2-token",
+        },
+      }),
+    ).rejects.toThrow("LOTOK_LDO_PUBLISH_TOKEN");
+
+    const calls: Array<{ url: string; method: string }> = [];
+    const res = await runFanout({
+      repoDir: REPO_ROOT,
+      execute: true,
+      allowUnconfiguredLdo: true,
+      manifestOut: manifestPath,
+      env: {
+        CF_ACCOUNT_ID: "acc_test_123",
+        CF_KV_GATEWAY_NAMESPACE_ID: "kv_ns_456",
+        CF_KV_PUBLISH_TOKEN: "test-kv-token",
+        CF_PUBLIC_CATALOG_BUCKET: "lotok-public-prices",
+        CF_PUBLIC_CATALOG_ZONE_ID: "zone_789",
+        CF_R2_PUBLISH_TOKEN: "test-r2-token",
+      },
+      fetchImpl: async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET" });
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      },
+    });
+
+    expect(res.manifest.targets.target_1_ldo_price_versions?.status).toBe("skipped_unconfigured");
+    expect(res.manifest.targets.target_2_kv_gateway?.status).toBe("ok");
+    expect(res.manifest.targets.target_3_public_r2_edge_api?.status).toBe("ok");
+    expect(calls).toHaveLength(5);
+    expect(calls[0]!.url).toContain(encodeURIComponent(`price-bundle:${BUNDLED_ALPHA_PRICE_HASH}`));
+    expect(calls[1]!.url).toContain(encodeURIComponent("price-snapshot:current"));
+    expect(calls[2]!.url).toContain(`/buckets/lotok-public-prices/objects/v1/by-hash/${BUNDLED_ALPHA_PRICE_HASH}.json`);
+    expect(calls[3]!.url).toContain("/buckets/lotok-public-prices/objects/v1/latest.json");
+    expect(calls[4]!.url).toContain("/zones/zone_789/purge_cache");
+  });
 });
 
 describe("Offline Receipt Verification & CLI (src/verify.ts & src/cli.ts)", () => {

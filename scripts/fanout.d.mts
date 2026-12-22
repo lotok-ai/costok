@@ -1,6 +1,7 @@
 export function runFanout(options?: {
   repoDir?: string;
   execute?: boolean;
+  allowUnconfiguredLdo?: boolean;
   env?: Record<string, string | undefined>;
   fetchImpl?: (url: string, init?: RequestInit) => Promise<Response>;
   publicOrigin?: string;
@@ -18,7 +19,7 @@ export function runFanout(options?: {
     sha256: string;
     canonical_bytes: number;
     model_count: number;
-    targets: Record<string, unknown>;
+    targets: Record<string, { status?: string; [key: string]: unknown }>;
   };
   canonicalBundleJson: string;
   sha256: string;
