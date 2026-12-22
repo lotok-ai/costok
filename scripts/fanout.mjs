@@ -23,7 +23,10 @@ import {
   validateSnapshotSchema,
 } from "./validate-prices.mjs";
 
-const DEFAULT_PUBLIC_ORIGIN = "https://prices.lotok.ai";
+const PUBLIC_ORIGIN_BY_ENV = {
+  production: "https://prices.lotok.ai",
+  staging: "https://prices.lotok.dev",
+};
 const DEFAULT_GRACE_WINDOW_MINUTES = 10;
 
 function requireEnv(env, key) {
@@ -51,7 +54,14 @@ export async function runFanout(options = {}) {
   const allowUnconfiguredLdo = options.allowUnconfiguredLdo === true;
   const env = options.env ?? process.env;
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
-  const publicOrigin = (options.publicOrigin ?? env.COSTOK_PUBLIC_ORIGIN ?? DEFAULT_PUBLIC_ORIGIN).replace(/\/$/, "");
+  const targetEnv = options.targetEnv ?? (optionalEnv(env, "FANOUT_ENV") || "production");
+  if (targetEnv !== "production" && targetEnv !== "staging") {
+    throw new Error(`Invalid target environment "${targetEnv}" (expected "production" or "staging")`);
+  }
+  const defaultOrigin = PUBLIC_ORIGIN_BY_ENV[targetEnv];
+  const publicOrigin = (
+    options.publicOrigin ?? (optionalEnv(env, "COSTOK_PUBLIC_ORIGIN") || defaultOrigin)
+  ).replace(/\/$/, "");
   const graceWindowMinutes = Number(
     options.graceWindowMinutes ?? env.COSTOK_GRACE_WINDOW_MINUTES ?? DEFAULT_GRACE_WINDOW_MINUTES,
   );
@@ -129,7 +139,8 @@ export async function runFanout(options = {}) {
     target_3_public_r2_edge_api: {
       mode: execute ? "executed" : "dry-run",
       status: execute ? "pending" : "planned",
-      bucket: env.CF_PUBLIC_CATALOG_BUCKET ?? "lotok-public-catalog",
+      origin: publicOrigin,
+      bucket: env.CF_PUBLIC_CATALOG_BUCKET ?? "lotok-public-prices",
       operations_ordered: [
         {
           object_key: `v1/by-hash/${sha256}.json`,
@@ -290,6 +301,7 @@ export async function runFanout(options = {}) {
   const pkg = JSON.parse(readFileSync(join(repoDir, "package.json"), "utf8"));
   const manifest = {
     schema_version: "1.0.0",
+    environment: targetEnv,
     package_name: pkg.name,
     package_version: pkg.version,
     bundle_id: bundle.bundle_id,
@@ -322,6 +334,8 @@ function parseArgs(argv) {
       opts.execute = false;
     } else if (arg === "--allow-unconfigured-ldo") {
       opts.allowUnconfiguredLdo = true;
+    } else if (arg === "--env" && argv[i + 1]) {
+      opts.targetEnv = argv[++i];
     } else if (arg === "--dir" && argv[i + 1]) {
       opts.repoDir = argv[++i];
     } else if (arg === "--snapshot" && argv[i + 1]) {
@@ -341,7 +355,8 @@ if (isDirectEntry) {
   runFanout(opts).then(
     (res) => {
       process.stdout.write(
-        `OK: costok 4-target fanout (${opts.execute ? "EXECUTE" : "DRY-RUN"}) succeeded.\n` +
+        `OK: costok 4-target fanout (${opts.execute ? "EXECUTE" : "DRY-RUN"} · ${res.manifest.environment}) succeeded.\n` +
+          `  public_origin:   ${res.manifest.targets.target_3_public_r2_edge_api.origin}\n` +
           `  bundle_id:       ${res.manifest.bundle_id}\n` +
           `  sha256:          ${res.sha256}\n` +
           `  canonical_bytes: ${res.manifest.canonical_bytes}\n` +

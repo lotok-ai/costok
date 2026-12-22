@@ -442,6 +442,55 @@ describe("4-Target Immutable SHA-256 Fanout (scripts/fanout.mjs)", () => {
     expect(calls[3]!.url).toContain("/buckets/lotok-public-prices/objects/v1/latest.json");
     expect(calls[4]!.url).toContain("/zones/zone_789/purge_cache");
   });
+
+  it("switches public origin and Cloudflare Cache Purge URL to prices.lotok.dev when targeting staging", async () => {
+    const outDir = createTempDir("costok-fanout-staging-");
+    const manifestPath = join(outDir, "release-manifest.json");
+
+    await expect(
+      runFanout({
+        repoDir: REPO_ROOT,
+        execute: false,
+        targetEnv: "invalid",
+        manifestOut: manifestPath,
+      }),
+    ).rejects.toThrow("Invalid target environment");
+
+    const calls: Array<{ url: string; method: string; body: string }> = [];
+    const res = await runFanout({
+      repoDir: REPO_ROOT,
+      execute: true,
+      allowUnconfiguredLdo: true,
+      manifestOut: manifestPath,
+      env: {
+        FANOUT_ENV: "staging",
+        CF_ACCOUNT_ID: "acc_staging_123",
+        CF_KV_GATEWAY_NAMESPACE_ID: "kv_staging_456",
+        CF_KV_PUBLISH_TOKEN: "test-kv-token",
+        CF_PUBLIC_CATALOG_BUCKET: "lotok-public-prices",
+        CF_PUBLIC_CATALOG_ZONE_ID: "zone_lotok_dev",
+        CF_R2_PUBLISH_TOKEN: "test-r2-token",
+      },
+      fetchImpl: async (url: string, init?: RequestInit) => {
+        calls.push({ url, method: init?.method ?? "GET", body: String(init?.body ?? "") });
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      },
+    });
+
+    expect(res.manifest.environment).toBe("staging");
+    expect(res.manifest.targets.target_3_public_r2_edge_api?.origin).toBe("https://prices.lotok.dev");
+    const latestPut = calls.find((c) => c.url.endsWith("/objects/v1/latest.json"));
+    expect(latestPut).toBeDefined();
+    expect(JSON.parse(latestPut!.body)).toMatchObject({
+      by_hash_url: `https://prices.lotok.dev/v1/by-hash/${BUNDLED_ALPHA_PRICE_HASH}.json`,
+      sha256: BUNDLED_ALPHA_PRICE_HASH,
+    });
+    const purgeCall = calls.find((c) => c.url.includes("/zones/zone_lotok_dev/purge_cache"));
+    expect(purgeCall).toBeDefined();
+    expect(JSON.parse(purgeCall!.body)).toEqual({
+      files: ["https://prices.lotok.dev/v1/latest.json"],
+    });
+  });
 });
 
 describe("Offline Receipt Verification & CLI (src/verify.ts & src/cli.ts)", () => {

@@ -10,6 +10,14 @@ on:
         required: false
         default: false
         type: boolean
+      environment:
+        description: "Target catalog environment"
+        required: false
+        default: production
+        type: choice
+        options:
+          - production
+          - staging
 
 permissions:
   contents: write
@@ -22,8 +30,10 @@ concurrency:
 
 jobs:
   release:
-    name: Changesets Release (npm OIDC Trusted Publishing) & Fanout
+    name: Changesets Release (npm OIDC Trusted Publishing)
     runs-on: ubuntu-latest
+    outputs:
+      published: ${{ steps.changesets.outputs.published }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -58,9 +68,27 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NPM_TOKEN: ""
 
+  fanout:
+    name: 4-Target Immutable SHA-256 Fanout (${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }})
+    needs: [release]
+    if: always() && needs.release.result == 'success'
+    runs-on: ubuntu-latest
+    environment: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+
       - name: 4-Target Immutable SHA-256 Fanout (dry-run unless explicitly executed)
         env:
-          EXECUTE_FANOUT: ${{ inputs.execute_fanout == true || steps.changesets.outputs.published == 'true' }}
+          EXECUTE_FANOUT: ${{ (github.event_name == 'workflow_dispatch' && inputs.execute_fanout == true) || needs.release.outputs.published == 'true' }}
+          FANOUT_ENV: ${{ github.event_name == 'workflow_dispatch' && inputs.environment || 'production' }}
           LOTOK_LDO_PUBLISH_URL: ${{ secrets.LOTOK_LDO_PUBLISH_URL }}
           LOTOK_LDO_PUBLISH_TOKEN: ${{ secrets.LOTOK_LDO_PUBLISH_TOKEN }}
           CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
@@ -74,8 +102,8 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EXECUTE_FANOUT" = "true" ]; then
-            node scripts/fanout.mjs --execute --allow-unconfigured-ldo --manifest-out dist/release-manifest.json
+            node scripts/fanout.mjs --execute --allow-unconfigured-ldo --env "$FANOUT_ENV" --manifest-out dist/release-manifest.json
           else
-            node scripts/fanout.mjs --dry-run --manifest-out dist/release-manifest.json
+            node scripts/fanout.mjs --dry-run --env "$FANOUT_ENV" --manifest-out dist/release-manifest.json
           fi
           cat dist/release-manifest.json
