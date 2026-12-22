@@ -1,0 +1,80 @@
+name: Release & 4-Target Fanout
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      execute_fanout:
+        description: "Execute live 4-target fanout (LDO, KV_GATEWAY, public R2, release manifest)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: write
+  id-token: write
+  pull-requests: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Changesets Release (npm OIDC Trusted Publishing) & Fanout
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Run full verification gate before publish
+        run: pnpm run verify
+
+      - name: Create Release Pull Request or Publish to npm via OIDC Trusted Publishing
+        id: changesets
+        uses: changesets/action@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          version: pnpm exec changeset version
+          publish: pnpm run release:publish
+          title: "chore(release): version @lotok-ai/costok"
+          commit: "chore(release): version @lotok-ai/costok"
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NPM_TOKEN: ""
+
+      - name: 4-Target Immutable SHA-256 Fanout (dry-run unless explicitly executed)
+        env:
+          EXECUTE_FANOUT: ${{ inputs.execute_fanout == true }}
+          LOTOK_LDO_PUBLISH_URL: ${{ secrets.LOTOK_LDO_PUBLISH_URL }}
+          LOTOK_LDO_PUBLISH_TOKEN: ${{ secrets.LOTOK_LDO_PUBLISH_TOKEN }}
+          CF_ACCESS_CLIENT_ID: ${{ secrets.CF_ACCESS_CLIENT_ID }}
+          CF_ACCESS_CLIENT_SECRET: ${{ secrets.CF_ACCESS_CLIENT_SECRET }}
+          CF_ACCOUNT_ID: ${{ vars.CF_ACCOUNT_ID }}
+          CF_KV_GATEWAY_NAMESPACE_ID: ${{ vars.CF_KV_GATEWAY_NAMESPACE_ID }}
+          CF_KV_PUBLISH_TOKEN: ${{ secrets.CF_KV_PUBLISH_TOKEN }}
+          CF_PUBLIC_CATALOG_BUCKET: ${{ vars.CF_PUBLIC_CATALOG_BUCKET }}
+          CF_PUBLIC_CATALOG_ZONE_ID: ${{ vars.CF_PUBLIC_CATALOG_ZONE_ID }}
+          CF_R2_PUBLISH_TOKEN: ${{ secrets.CF_R2_PUBLISH_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$EXECUTE_FANOUT" = "true" ]; then
+            node scripts/fanout.mjs --execute --manifest-out dist/release-manifest.json
+          else
+            node scripts/fanout.mjs --dry-run --manifest-out dist/release-manifest.json
+          fi

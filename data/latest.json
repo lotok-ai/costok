@@ -1,0 +1,23 @@
+{
+  "bundle_id": "2026-12-22-alpha-v1",
+  "effective_from_iso": "2026-12-22T00:00:00Z",
+  "engine_version": "0.1.0",
+  "model_count": 22,
+  "providers": [
+    "anthropic",
+    "deepseek",
+    "glm",
+    "kimi",
+    "minimax",
+    "openai"
+  ],
+  "public_urls": {
+    "by_hash": "https://prices.lotok.ai/v1/by-hash/0ba1a8985421de813fe46477f3fd8c735e99e2973794e1541b17cf21d830d439.json",
+    "latest": "https://prices.lotok.ai/v1/latest.json"
+  },
+  "schema_version": "1.0.0",
+  "sha256": "0ba1a8985421de813fe46477f3fd8c735e99e2973794e1541b17cf21d830d439",
+  "snapshot_id": "2026-12-22-alpha-v1",
+  "snapshot_path": "data/snapshots/2026-12-22-alpha-v1.json",
+  "updated_at": "2026-12-22T00:00:00Z"
+}

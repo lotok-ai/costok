@@ -1,0 +1,12 @@
+title = "costok gitleaks config"
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Ignore build outputs and node_modules"
+paths = [
+  '''(^|/)node_modules/''',
+  '''(^|/)dist/''',
+  '''(^|/)coverage/''',
+]

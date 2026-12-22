@@ -1,0 +1,90 @@
+{
+  "name": "@lotok-ai/costok",
+  "version": "0.1.0",
+  "description": "Pure-BigInt micro-USD LLM billing engine and GitOps versioned official price table SSOT for lotok.",
+  "license": "MIT",
+  "author": "lotok-ai <support@lotok.ai>",
+  "homepage": "https://github.com/lotok-ai/costok#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lotok-ai/costok.git"
+  },
+  "bugs": {
+    "url": "https://github.com/lotok-ai/costok/issues"
+  },
+  "keywords": [
+    "lotok",
+    "costok",
+    "llm",
+    "pricing",
+    "billing",
+    "bigint",
+    "micro-usd",
+    "cloudflare-workers",
+    "gitops"
+  ],
+  "type": "module",
+  "sideEffects": false,
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=24.22.0"
+  },
+  "main": "./dist/cjs/index.js",
+  "module": "./dist/esm/index.js",
+  "types": "./dist/esm/index.d.ts",
+  "bin": {
+    "costok": "./dist/esm/cli.js"
+  },
+  "exports": {
+    ".": {
+      "import": {
+        "types": "./dist/esm/index.d.ts",
+        "default": "./dist/esm/index.js"
+      },
+      "require": {
+        "types": "./dist/cjs/index.d.ts",
+        "default": "./dist/cjs/index.js"
+      }
+    },
+    "./data/latest.json": "./data/latest.json",
+    "./data/snapshots/*": "./data/snapshots/*"
+  },
+  "files": [
+    "dist/esm",
+    "dist/cjs",
+    "data",
+    "LICENSE",
+    "README.md"
+  ],
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "scripts": {
+    "clean": "node -e 'require(\"node:fs\").rmSync(\"dist\", { recursive: true, force: true })'",
+    "build:esm": "tsc -p tsconfig.esm.json",
+    "build:cjs": "tsc -p tsconfig.cjs.json",
+    "build:post": "node scripts/postbuild.mjs",
+    "build": "pnpm run clean && pnpm run build:esm && pnpm run build:cjs && pnpm run build:post",
+    "typecheck": "tsc --noEmit",
+    "check:bigint": "node scripts/check-pure-bigint.mjs",
+    "validate:prices": "node scripts/validate-prices.mjs",
+    "fanout:dry-run": "node scripts/fanout.mjs --dry-run",
+    "test": "vitest run",
+    "verify": "pnpm run check:bigint && pnpm run validate:prices && pnpm run typecheck && pnpm run build && pnpm run test && pnpm run fanout:dry-run",
+    "release:publish": "pnpm run build && pnpm exec changeset publish"
+  },
+  "devDependencies": {
+    "@changesets/cli": "2.31.0",
+    "@types/node": "26.6.11",
+    "fast-check": "5.0.1",
+    "typescript": "7.0.2",
+    "vitest": "4.1.12"
+  },
+  "devEngines": {
+    "packageManager": {
+      "name": "pnpm",
+      "onFail": "download"
+    }
+  }
+}
