@@ -80,11 +80,5 @@
     "fast-check": "5.0.1",
     "typescript": "7.0.2",
     "vitest": "4.1.12"
-  },
-  "devEngines": {
-    "packageManager": {
-      "name": "pnpm",
-      "onFail": "download"
-    }
   }
 }
